@@ -148,9 +148,10 @@ if uploaded_file is not None:
 if st.session_state.track_names:
     st.subheader("2. Is your revision for the entire track or a segment of a track?")
 
-    revision_type_options = ["whole track", "segment of a track"]
-    default_index = None
-    if st.session_state.revision_type in revision_type_options:
+    revision_type_options = ["Select...", "whole track", "segment of a track"]
+
+    default_index = 0
+    if st.session_state.revision_type in ("whole track", "segment of a track"):
         default_index = revision_type_options.index(st.session_state.revision_type)
 
     revision_type = st.selectbox(
@@ -158,7 +159,6 @@ if st.session_state.track_names:
         options=revision_type_options,
         index=default_index,
         key="revision_type_selector",
-        placeholder="Select revision type" if default_index is None else None,
     )
 
     if revision_type != st.session_state.revision_type:
@@ -167,7 +167,6 @@ if st.session_state.track_names:
         st.session_state.segment_revisions = []
         st.session_state.show_add_type_selector = False
         st.session_state.conversion_notes = []
-        st.rerun()
 
     # ---------------------------------------------------------------------------
     # Step 3: Whole track revisions OR Segment Revision section
@@ -326,69 +325,71 @@ if st.session_state.track_names:
     # Add / Remove Revision buttons (appear for both types)
     # ---------------------------------------------------------------------------
 
-    if st.button("+ Add Revision", key="add_revision"):
-        st.session_state.show_add_type_selector = True
-        st.rerun()
+    if st.session_state.revision_type in ("whole track", "segment of a track"):
 
-    if st.session_state.show_add_type_selector:
-        add_type = st.selectbox(
-            "Select revision type",
-            options=["whole track", "segment of a track"],
-            key="add_revision_type_selector",
-        )
-        col_add, col_cancel = st.columns(2)
-        with col_add:
-            if st.button("Add this revision", key="confirm_add_revision"):
-                if add_type == "whole track":
-                    st.session_state.revisions.append(
-                        {
-                            "track": (
-                                st.session_state.track_names[0]
-                                if st.session_state.track_names
-                                else ""
-                            ),
-                            "property": "volume",
-                            "direction": "increase",
-                            "value": 1.0,
-                        }
-                    )
-                else:
-                    st.session_state.segment_revisions.append(
-                        {
-                            "track": (
-                                st.session_state.track_names[0]
-                                if st.session_state.track_names
-                                else ""
-                            ),
-                            "direction": "increase",
-                            "timestamp": "00:00",
-                            "value": 1.0,
-                        }
-                    )
-                st.session_state.show_add_type_selector = False
-                st.rerun()
-        with col_cancel:
-            if st.button("Cancel", key="cancel_add_revision"):
-                st.session_state.show_add_type_selector = False
-                st.rerun()
-
-    # Remove Last Revision button
-    total_revisions = len(st.session_state.revisions) + len(
-        st.session_state.segment_revisions
-    )
-    if total_revisions > 1:
-        if st.button("− Remove Last Revision", key="remove_revision"):
-            if (
-                st.session_state.revision_type == "whole track"
-                and st.session_state.revisions
-            ):
-                st.session_state.revisions.pop()
-            elif (
-                st.session_state.revision_type == "segment of a track"
-                and st.session_state.segment_revisions
-            ):
-                st.session_state.segment_revisions.pop()
+        if st.button("+ Add Revision", key="add_revision"):
+            st.session_state.show_add_type_selector = True
             st.rerun()
+
+        if st.session_state.show_add_type_selector:
+            add_type = st.selectbox(
+                "Select revision type",
+                options=["whole track", "segment of a track"],
+                key="add_revision_type_selector",
+            )
+            col_add, col_cancel = st.columns(2)
+            with col_add:
+                if st.button("Add this revision", key="confirm_add_revision"):
+                    if add_type == "whole track":
+                        st.session_state.revisions.append(
+                            {
+                                "track": (
+                                    st.session_state.track_names[0]
+                                    if st.session_state.track_names
+                                    else ""
+                                ),
+                                "property": "volume",
+                                "direction": "increase",
+                                "value": 1.0,
+                            }
+                        )
+                    else:
+                        st.session_state.segment_revisions.append(
+                            {
+                                "track": (
+                                    st.session_state.track_names[0]
+                                    if st.session_state.track_names
+                                    else ""
+                                ),
+                                "direction": "increase",
+                                "timestamp": "00:00",
+                                "value": 1.0,
+                            }
+                        )
+                    st.session_state.show_add_type_selector = False
+                    st.rerun()
+            with col_cancel:
+                if st.button("Cancel", key="cancel_add_revision"):
+                    st.session_state.show_add_type_selector = False
+                    st.rerun()
+
+        # Remove Last Revision button
+        total_revisions = len(st.session_state.revisions) + len(
+            st.session_state.segment_revisions
+        )
+        if total_revisions > 1:
+            if st.button("− Remove Last Revision", key="remove_revision"):
+                if (
+                    st.session_state.revision_type == "whole track"
+                    and st.session_state.revisions
+                ):
+                    st.session_state.revisions.pop()
+                elif (
+                    st.session_state.revision_type == "segment of a track"
+                    and st.session_state.segment_revisions
+                ):
+                    st.session_state.segment_revisions.pop()
+                st.rerun()
 
     # ---------------------------------------------------------------------------
     # Step 4: Apply all revisions
