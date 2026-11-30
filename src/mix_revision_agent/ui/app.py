@@ -503,22 +503,43 @@ if st.session_state.track_names:
                     target_db = clamp_db(delta)
                     target_linear = db_to_linear(target_db)
 
-                    # Generate a unique Id not previously used across all Apply clicks
+                    # Generate a unique Id for the FloatEvent
                     while True:
                         new_id = random.randint(1, 10_000_000)
                         if new_id not in st.session_state.used_float_ids:
                             st.session_state.used_float_ids.add(new_id)
                             break
 
-                    # Build XML excerpt with Automation > Events > FloatEvents
+                    # Generate a unique Id for the AutomationEnvelope
+                    while True:
+                        envelope_id = random.randint(1, 10_000_000)
+                        if envelope_id not in st.session_state.used_float_ids:
+                            st.session_state.used_float_ids.add(envelope_id)
+                            break
+
+                    # Look up PointeeId for this track
+                    pointee_id = find_volume_automation_target_id(
+                        Path(als_path), seg["track"]
+                    )
+                    if pointee_id is None:
+                        pointee_id_display = "N/A"
+                    else:
+                        pointee_id_display = pointee_id
+
+                    # Build XML excerpt with AutomationEnvelope > EnvelopeTarget > Automation > Events > FloatEvents
                     xml_excerpt = (
-                        f'<Automation>\n'
-                        f'    <Events>\n'
-                        f'        <FloatEvent Id="46" Time="-63072000" Value="1" />\n'
-                        f'        <FloatEvent Id="112" Time="0" Value="1" />\n'
-                        f'        <FloatEvent Id="{new_id}" Time="{int_beats}" Value="{target_linear:.8f}" />\n'
-                        f'    </Events>\n'
-                        f'</Automation>'
+                        f'<AutomationEnvelope Id="{envelope_id}">\n'
+                        f'    <EnvelopeTarget>\n'
+                        f'        <PointeeId Value="{pointee_id_display}" />\n'
+                        f'    </EnvelopeTarget>\n'
+                        f'    <Automation>\n'
+                        f'        <Events>\n'
+                        f'            <FloatEvent Id="46" Time="-63072000" Value="1" />\n'
+                        f'            <FloatEvent Id="112" Time="0" Value="1" />\n'
+                        f'            <FloatEvent Id="{new_id}" Time="{int_beats}" Value="{target_linear:.8f}" />\n'
+                        f'        </Events>\n'
+                        f'    </Automation>\n'
+                        f'</AutomationEnvelope>'
                     )
 
                     results.append(
@@ -529,9 +550,7 @@ if st.session_state.track_names:
                             old_db=None,
                             new_db=None,
                             xml_excerpt=xml_excerpt,
-                            pointee_id=find_volume_automation_target_id(
-                                Path(als_path), seg["track"]
-                            ),
+                            pointee_id=pointee_id,
                         )
                     )
                 except ValueError as exc:
