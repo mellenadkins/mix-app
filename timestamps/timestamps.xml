@@ -1,0 +1,19 @@
+
+<Envelopes>
+    <AutomationEnvelope Id="1">
+        <EnvelopeTarget>
+            <PointeeId Value="16136" />
+        </EnvelopeTarget>
+        <Automation>
+            <Events>
+                <FloatEvent Id="46" Time="-63072000" Value="0.8912508488" />
+                <FloatEvent Id="45" Time="0" Value="0.8912508488" />
+                <FloatEvent Id="1" Time="4" Value="1" />
+            </Events>
+            <AutomationTransformViewState>
+                <IsTransformPending Value="false" />
+                <TimeAndValueTransforms />
+            </AutomationTransformViewState>
+        </Automation>
+    </AutomationEnvelope>
+</Envelopes>
