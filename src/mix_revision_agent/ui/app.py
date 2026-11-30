@@ -3,9 +3,10 @@
 A local desktop application that:
 1. Lets the user upload an Ableton Live Set (.als) file first.
 2. Extracts all track names from the .als session file.
-3. Displays dropdown menus to construct a volume edit request.
-4. Applies the track-volume change to the .als file synchronously.
-5. Provides a download button for the modified .als file.
+3. Asks whether the revision is for the whole track or a segment.
+4. Displays controls to construct volume edit request(s).
+5. Applies the track-volume change to the .als file synchronously.
+6. Provides a download button for the modified .als file.
 
 Run with: streamlit run src/mix_revision_agent/ui/app.py
 """
@@ -27,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 from mix_revision_agent.ableton.session import (
     apply_volume_edits,
     clamp_db,
+    db_to_linear,
     linear_to_db,
     load_session,
     SessionError,
@@ -45,6 +47,7 @@ class RevisionResult:
     old_db: Optional[float] = None
     new_db: Optional[float] = None
     error: Optional[str] = None
+    conversion_note: Optional[str] = None  # For segment revision timestamp conversions
 
 
 def extract_track_names(als_path: Path) -> list[str]:
@@ -68,6 +71,22 @@ def extract_track_names(als_path: Path) -> list[str]:
     return sorted(names)
 
 
+def mmss_to_beats(timestamp_mmss: str, bpm: float = 120.0) -> float:
+    """Convert an MM:SS timestamp to Ableton musical beats (default 120 BPM)."""
+    parts = timestamp_mmss.strip().split(":")
+    if len(parts) != 2:
+        raise ValueError(f"Invalid timestamp format '{timestamp_mmss}': expected MM:SS")
+    try:
+        minutes = int(parts[0])
+        seconds = int(parts[1])
+    except ValueError:
+        raise ValueError(f"Invalid timestamp format '{timestamp_mmss}': expected MM:SS")
+    if minutes < 0 or seconds < 0 or seconds >= 60:
+        raise ValueError(f"Invalid timestamp '{timestamp_mmss}': seconds must be 0-59")
+    total_seconds = minutes * 60 + seconds
+    return total_seconds * (bpm / 60.0)
+
+
 st.set_page_config(page_title="Mix Revision Agent", page_icon="🎛️", layout="centered")
 st.title("🎛️ Mix Revision Agent")
 
@@ -78,7 +97,16 @@ if "als_tmp_path" not in st.session_state:
 if "last_result" not in st.session_state:
     st.session_state.last_result = None
 if "revisions" not in st.session_state:
-    st.session_state.revisions = []  # list of dicts: {track_name, direction, value}
+    st.session_state.revisions = []  # whole-track revisions
+if "revision_type" not in st.session_state:
+    st.session_state.revision_type = None  # "whole track" or "segment of a track"
+if "segment_revisions" not in st.session_state:
+    st.session_state.segment_revisions = []  # segment revisions
+if "show_add_type_selector" not in st.session_state:
+    st.session_state.show_add_type_selector = False
+if "conversion_notes" not in st.session_state:
+    st.session_state.conversion_notes = []
+
 
 # ---------------------------------------------------------------------------
 # Step 1: Upload .als file
@@ -100,6 +128,11 @@ if uploaded_file is not None:
     if st.session_state.als_tmp_path != tmp_als_path:
         st.session_state.als_tmp_path = tmp_als_path
         st.session_state.last_result = None
+        st.session_state.revisions = []
+        st.session_state.segment_revisions = []
+        st.session_state.revision_type = None
+        st.session_state.show_add_type_selector = False
+        st.session_state.conversion_notes = []
         try:
             track_names = extract_track_names(Path(tmp_als_path))
             st.session_state.track_names = track_names
@@ -107,111 +140,259 @@ if uploaded_file is not None:
             st.error(f"Failed to read .als file: {exc}")
             st.session_state.track_names = []
 
-        # Automatically create Revision 1 when a new file is uploaded
-        if not st.session_state.revisions and st.session_state.track_names:
-            st.session_state.revisions.append({
-                "track": st.session_state.track_names[0],
-                "property": "volume",
-                "direction": "increase",
-                "value": 1.0,
-            })
 
 # ---------------------------------------------------------------------------
-# Step 2: Build revision request(s)
+# Step 2: Revision type question
 # ---------------------------------------------------------------------------
 
 if st.session_state.track_names:
-    st.subheader("2. Build your revision request(s)")
+    st.subheader("2. Is your revision for the entire track or a segment of a track?")
 
-    # Render each revision request
-    for idx in range(len(st.session_state.revisions)):
-        rev = st.session_state.revisions[idx]
-        st.markdown(f"### Revision {idx + 1}")
+    revision_type_options = ["whole track", "segment of a track"]
+    default_index = None
+    if st.session_state.revision_type in revision_type_options:
+        default_index = revision_type_options.index(st.session_state.revision_type)
 
-        # Individual revision inputs
-        col_trk, col_prop, col_dir, col_val = st.columns(4)
+    revision_type = st.selectbox(
+        "Revision type",
+        options=revision_type_options,
+        index=default_index,
+        key="revision_type_selector",
+        placeholder="Select revision type" if default_index is None else None,
+    )
 
-        with col_trk:
-            track_name = st.selectbox(
-                "Track",
-                options=st.session_state.track_names,
-                index=st.session_state.track_names.index(rev["track"])
-                if rev["track"] in st.session_state.track_names
-                else 0,
-                key=f"rev_{idx}_track",
-            )
-
-        with col_prop:
-            property_name = st.selectbox(
-                "Property",
-                options=["volume"],
-                index=0,
-                key=f"rev_{idx}_property",
-            )
-
-        with col_dir:
-            property_direction = st.selectbox(
-                "Direction",
-                options=["increase", "decrease"],
-                index=0 if rev["direction"] == "increase" else 1,
-                key=f"rev_{idx}_direction",
-            )
-
-        with col_val:
-            property_values = [round(1.0 + i * 0.1, 1) for i in range(int((6.0 - 1.0) / 0.1) + 1)]
-            value_index = property_values.index(rev["value"]) if rev["value"] in property_values else 0
-            property_value = st.selectbox(
-                "Value (dB)",
-                options=property_values,
-                index=value_index,
-                key=f"rev_{idx}_value",
-            )
-
-        # Update session state with current widget values
-        rev["track"] = track_name
-        rev["property"] = property_name
-        rev["direction"] = property_direction
-        rev["value"] = property_value
-
-        # Build colored sentence for this revision
-        direction_color = "#ff7f0e" if rev["direction"] == "increase" else "#2ca02c"
-        property_color = "#2ca02c" if rev["property"] == "volume" else "#ffffff"
-        track_color = "#1f77b4"
-        value_color = "#d62728"
-        direction_word = rev["direction"].capitalize()
-
-        sentence_html = (
-            '<div style="font-size: 20px; line-height: 1.6; margin: 8px 0; '
-            'padding: 8px; background: rgba(255,255,255,0.05); border-radius: 6px;">'
-            f'<span style="color: #ffffff;">I want to modify the </span>'
-            f'<span style="color: {track_color}; font-weight: bold;">{rev["track"]}</span>'
-            f'<span style="color: #ffffff;"> track. The </span>'
-            f'<span style="color: {property_color}; font-weight: bold;">{rev["property"]}</span>'
-            f'<span style="color: #ffffff;"> should </span>'
-            f'<span style="color: {direction_color}; font-weight: bold;">{direction_word}</span>'
-            f'<span style="color: #ffffff;"> by </span>'
-            f'<span style="color: {value_color}; font-weight: bold;">{rev["value"]}</span>'
-            f'<span style="color: #ffffff;"> dB.</span>'
-            "</div>"
-        )
-        st.markdown(sentence_html, unsafe_allow_html=True)
-        st.divider()
-
-    # "+ Add Revision" button (below all revisions)
-    if st.button("+ Add Revision", key="add_revision"):
-        st.session_state.revisions.append({
-            "track": st.session_state.track_names[0] if st.session_state.track_names else "",
-            "property": "volume",
-            "direction": "increase",
-            "value": 1.0,
-        })
+    if revision_type != st.session_state.revision_type:
+        st.session_state.revision_type = revision_type
+        st.session_state.revisions = []
+        st.session_state.segment_revisions = []
+        st.session_state.show_add_type_selector = False
+        st.session_state.conversion_notes = []
         st.rerun()
 
-    # "Remove Last Revision" button (only if more than 1 revision)
-    if len(st.session_state.revisions) > 1:
+    # ---------------------------------------------------------------------------
+    # Step 3: Whole track revisions OR Segment Revision section
+    # ---------------------------------------------------------------------------
+
+    if st.session_state.revision_type == "whole track":
+        st.subheader("3. Build your revision request(s)")
+
+        # Render each revision request
+        for idx in range(len(st.session_state.revisions)):
+            rev = st.session_state.revisions[idx]
+            st.markdown(f"### Revision {idx + 1}")
+
+            # Individual revision inputs
+            col_trk, col_prop, col_dir, col_val = st.columns(4)
+
+            with col_trk:
+                track_name = st.selectbox(
+                    "Track",
+                    options=st.session_state.track_names,
+                    index=st.session_state.track_names.index(rev["track"])
+                    if rev["track"] in st.session_state.track_names
+                    else 0,
+                    key=f"rev_{idx}_track",
+                )
+
+            with col_prop:
+                property_name = st.selectbox(
+                    "Property",
+                    options=["volume"],
+                    index=0,
+                    key=f"rev_{idx}_property",
+                )
+
+            with col_dir:
+                property_direction = st.selectbox(
+                    "Direction",
+                    options=["increase", "decrease"],
+                    index=0 if rev["direction"] == "increase" else 1,
+                    key=f"rev_{idx}_direction",
+                )
+
+            with col_val:
+                property_values = [
+                    round(1.0 + i * 0.1, 1)
+                    for i in range(int((6.0 - 1.0) / 0.1) + 1)
+                ]
+                value_index = (
+                    property_values.index(rev["value"])
+                    if rev["value"] in property_values
+                    else 0
+                )
+                property_value = st.selectbox(
+                    "Value (dB)",
+                    options=property_values,
+                    index=value_index,
+                    key=f"rev_{idx}_value",
+                )
+
+            # Update session state with current widget values
+            rev["track"] = track_name
+            rev["property"] = property_name
+            rev["direction"] = property_direction
+            rev["value"] = property_value
+
+            # Build colored sentence for this revision
+            direction_color = (
+                "#ff7f0e" if rev["direction"] == "increase" else "#2ca02c"
+            )
+            property_color = (
+                "#2ca02c" if rev["property"] == "volume" else "#ffffff"
+            )
+            track_color = "#1f77b4"
+            value_color = "#d62728"
+            direction_word = rev["direction"].capitalize()
+
+            sentence_html = (
+                '<div style="font-size: 20px; line-height: 1.6; margin: 8px 0; '
+                'padding: 8px; background: rgba(255,255,255,0.05); border-radius: 6px;">'
+                f'<span style="color: #ffffff;">I want to modify the </span>'
+                f'<span style="color: {track_color}; font-weight: bold;">{rev["track"]}</span>'
+                f'<span style="color: #ffffff;"> track. The </span>'
+                f'<span style="color: {property_color}; font-weight: bold;">{rev["property"]}</span>'
+                f'<span style="color: #ffffff;"> should </span>'
+                f'<span style="color: {direction_color}; font-weight: bold;">{direction_word}</span>'
+                f'<span style="color: #ffffff;"> by </span>'
+                f'<span style="color: {value_color}; font-weight: bold;">{rev["value"]}</span>'
+                f'<span style="color: #ffffff;"> dB.</span>'
+                "</div>"
+            )
+            st.markdown(sentence_html, unsafe_allow_html=True)
+            st.divider()
+
+    elif st.session_state.revision_type == "segment of a track":
+        st.subheader("Segment Revision")
+
+        # Render each segment revision request
+        for idx in range(len(st.session_state.segment_revisions)):
+            seg = st.session_state.segment_revisions[idx]
+            st.markdown(f"### Segment Revision {idx + 1}")
+
+            col_trk, col_dir, col_ts, col_val = st.columns(4)
+
+            with col_trk:
+                seg_track = st.selectbox(
+                    "Track",
+                    options=st.session_state.track_names,
+                    index=st.session_state.track_names.index(seg["track"])
+                    if seg["track"] in st.session_state.track_names
+                    else 0,
+                    key=f"seg_{idx}_track",
+                )
+
+            with col_dir:
+                seg_direction = st.selectbox(
+                    "Direction",
+                    options=["increase", "decrease"],
+                    index=0 if seg["direction"] == "increase" else 1,
+                    key=f"seg_{idx}_direction",
+                )
+
+            with col_ts:
+                seg_timestamp = st.text_input(
+                    "Timestamp (MM:SS)",
+                    value=seg.get("timestamp", "00:00"),
+                    key=f"seg_{idx}_timestamp",
+                    help="Enter timestamp in MM:SS format (00:00 - 05:00)",
+                )
+
+            with col_val:
+                seg_value_options = [
+                    round(1.0 + i * 0.1, 1)
+                    for i in range(int((6.0 - 1.0) / 0.1) + 1)
+                ]
+                seg_value_index = (
+                    seg_value_options.index(seg.get("value", 1.0))
+                    if seg.get("value", 1.0) in seg_value_options
+                    else 0
+                )
+                seg_value = st.selectbox(
+                    "Value (dB)",
+                    options=seg_value_options,
+                    index=seg_value_index,
+                    key=f"seg_{idx}_value",
+                )
+
+            # Update session state
+            seg["track"] = seg_track
+            seg["direction"] = seg_direction
+            seg["timestamp"] = seg_timestamp
+            seg["value"] = seg_value
+
+            st.divider()
+
+    # ---------------------------------------------------------------------------
+    # Add / Remove Revision buttons (appear for both types)
+    # ---------------------------------------------------------------------------
+
+    if st.button("+ Add Revision", key="add_revision"):
+        st.session_state.show_add_type_selector = True
+        st.rerun()
+
+    if st.session_state.show_add_type_selector:
+        add_type = st.selectbox(
+            "Select revision type",
+            options=["whole track", "segment of a track"],
+            key="add_revision_type_selector",
+        )
+        col_add, col_cancel = st.columns(2)
+        with col_add:
+            if st.button("Add this revision", key="confirm_add_revision"):
+                if add_type == "whole track":
+                    st.session_state.revisions.append(
+                        {
+                            "track": (
+                                st.session_state.track_names[0]
+                                if st.session_state.track_names
+                                else ""
+                            ),
+                            "property": "volume",
+                            "direction": "increase",
+                            "value": 1.0,
+                        }
+                    )
+                else:
+                    st.session_state.segment_revisions.append(
+                        {
+                            "track": (
+                                st.session_state.track_names[0]
+                                if st.session_state.track_names
+                                else ""
+                            ),
+                            "direction": "increase",
+                            "timestamp": "00:00",
+                            "value": 1.0,
+                        }
+                    )
+                st.session_state.show_add_type_selector = False
+                st.rerun()
+        with col_cancel:
+            if st.button("Cancel", key="cancel_add_revision"):
+                st.session_state.show_add_type_selector = False
+                st.rerun()
+
+    # Remove Last Revision button
+    total_revisions = len(st.session_state.revisions) + len(
+        st.session_state.segment_revisions
+    )
+    if total_revisions > 1:
         if st.button("− Remove Last Revision", key="remove_revision"):
-            st.session_state.revisions.pop()
+            if (
+                st.session_state.revision_type == "whole track"
+                and st.session_state.revisions
+            ):
+                st.session_state.revisions.pop()
+            elif (
+                st.session_state.revision_type == "segment of a track"
+                and st.session_state.segment_revisions
+            ):
+                st.session_state.segment_revisions.pop()
             st.rerun()
+
+    # ---------------------------------------------------------------------------
+    # Step 4: Apply all revisions
+    # ---------------------------------------------------------------------------
 
     # Compute all edits for processing
     edits = []
@@ -220,8 +401,15 @@ if st.session_state.track_names:
         delta = rev["value"] if rev["direction"] == "increase" else -rev["value"]
         edits.append((rev["track"], clamp_db(delta)))
 
-    st.subheader("3. Apply all revisions")
-    process_clicked = st.button("Apply All Revisions", type="primary")
+    has_whole_track = len(edits) > 0
+    has_segment = len(st.session_state.segment_revisions) > 0
+
+    st.subheader("4. Apply all revisions")
+    process_clicked = st.button(
+        "Apply All Revisions",
+        type="primary",
+        disabled=not (has_whole_track or has_segment),
+    )
 
     if process_clicked:
         # Print requested changes to console
@@ -231,39 +419,91 @@ if st.session_state.track_names:
         for idx, (track, delta) in enumerate(edits, 1):
             rev = st.session_state.revisions[idx - 1]
             direction_word = rev["direction"].capitalize()
-            print(f"  {idx}. Track: {track}, {direction_word} {rev['value']} dB (delta: {delta:+.2f})")
+            print(
+                f"  {idx}. Track: {track}, {direction_word} {rev['value']} dB (delta: {delta:+.2f})"
+            )
+        for idx, seg in enumerate(st.session_state.segment_revisions, len(edits) + 1):
+            print(
+                f"  {idx}. Track: {seg['track']}, {seg['direction']} at {seg['timestamp']} ({seg['value']} dB)"
+            )
         print(f"{'='*60}\n")
 
         als_path = st.session_state.als_tmp_path
         if not als_path:
             st.error("No .als file loaded. Please upload a file first.")
-        elif not edits:
+        elif not edits and not st.session_state.segment_revisions:
             st.error("No revisions defined. Add at least one revision.")
         else:
-            with st.spinner(f"Applying {len(edits)} revision(s)..."):
+            results = []
+            conversion_notes = []
+            current_path = Path(als_path)
+
+            # Step A: Apply whole-track volume edits (if any)
+            if edits:
                 try:
                     plans = apply_volume_edits(
-                        baseline_path=Path(als_path),
+                        baseline_path=current_path,
                         edits=edits,
                     )
-                    results = []
+                    current_path = plans[0].output_path
                     for plan in plans:
                         old_db = linear_to_db(plan.old_linear_gain)
                         new_db = plan.volume_db_target
-                        results.append(RevisionResult(
-                            success=True,
-                            output_path=plan.output_path,
-                            track_name=plan.track_name,
-                            old_db=old_db,
-                            new_db=new_db,
-                        ))
-                    st.session_state.last_result = results
-                except (SessionError, TrackNotFoundError, AmbiguousTrackError, ValueError) as exc:
-                    logger.exception("Revision processing failed")
+                        results.append(
+                            RevisionResult(
+                                success=True,
+                                output_path=plan.output_path,
+                                track_name=plan.track_name,
+                                old_db=old_db,
+                                new_db=new_db,
+                            )
+                        )
+                except (
+                    SessionError,
+                    TrackNotFoundError,
+                    AmbiguousTrackError,
+                    ValueError,
+                ) as exc:
+                    logger.exception("Whole-track revision processing failed")
                     st.session_state.last_result = None
                     st.error(f"Revision processing failed: {exc}")
 
+            # Step B: Process segment revisions (convert timestamp + dB, print in results)
+            for seg in st.session_state.segment_revisions:
+                try:
+                    beats = mmss_to_beats(seg["timestamp"])
+                    direction_word = seg["direction"].capitalize()
+                    delta = (
+                        seg["value"] if seg["direction"] == "increase" else -seg["value"]
+                    )
+                    target_db = clamp_db(delta)
+                    target_linear = db_to_linear(target_db)
+                    conversion_note = (
+                        f"{seg['track']}: {seg['timestamp']} → Time={beats:g} beats, "
+                        f"{seg['value']} dB → linear {target_linear:.10f}"
+                    )
+                    conversion_notes.append(conversion_note)
+                    results.append(
+                        RevisionResult(
+                            success=True,
+                            output_path=None,
+                            track_name=seg["track"],
+                            old_db=None,
+                            new_db=None,
+                            conversion_note=conversion_note,
+                        )
+                    )
+                except ValueError as exc:
+                    st.error(f"Invalid timestamp for segment revision: {exc}")
+
+            st.session_state.last_result = results
+            st.session_state.conversion_notes = conversion_notes
+
+
+# ---------------------------------------------------------------------------
 # Display results
+# ---------------------------------------------------------------------------
+
 if st.session_state.last_result:
     results = st.session_state.last_result
     if isinstance(results, list):
@@ -273,19 +513,31 @@ if st.session_state.last_result:
         if all_success:
             st.success(f"✅ Applied {len(results)} revision(s).")
             for r in results:
-                st.write(
-                    f"• {r.track_name}: {r.old_db:.2f} dB → {r.new_db:.2f} dB"
-                )
+                if r.conversion_note:
+                    st.info(f"• {r.conversion_note}")
+                else:
+                    st.write(
+                        f"• {r.track_name}: {r.old_db:.2f} dB → {r.new_db:.2f} dB"
+                    )
         else:
             st.error("Some revisions failed:")
             for r in results:
                 if r.success:
-                    st.success(f"✅ {r.track_name}: {r.old_db:.2f} dB → {r.new_db:.2f} dB.")
+                    if r.conversion_note:
+                        st.info(f"• {r.conversion_note}")
+                    else:
+                        st.success(
+                            f"✅ {r.track_name}: {r.old_db:.2f} dB → {r.new_db:.2f} dB."
+                        )
                 else:
                     st.error(f"❌ {r.track_name}: {r.error}")
 
-        if results and results[0].output_path and results[0].output_path.exists():
-            output_path = results[0].output_path
+        # Download button for whole-track results
+        whole_track_results = [
+            r for r in results if r.output_path and r.output_path.exists()
+        ]
+        if whole_track_results:
+            output_path = whole_track_results[0].output_path
             with open(output_path, "rb") as f:
                 file_bytes = f.read()
             output_name = output_path.name
@@ -300,38 +552,17 @@ if st.session_state.last_result:
                 "The original .als file is unchanged.\n"
                 "The modified file is a new versioned file with all revisions applied."
             )
-    else:
-        # Legacy single result (backward compatibility)
-        result = results
-        st.subheader("Result")
-        if result.success:
-            st.success(
-                f"✅ Volume change applied to '{result.track_name}': "
-                f"{result.old_db:.2f} dB → {result.new_db:.2f} dB."
-            )
-            if result.output_path and result.output_path.exists():
-                with open(result.output_path, "rb") as f:
-                    file_bytes = f.read()
-                output_name = result.output_path.name
-                st.download_button(
-                    label="⬇️ Download modified .als file",
-                    data=file_bytes,
-                    file_name=output_name,
-                    mime="application/octet-stream",
-                    type="primary",
-                )
-                st.info(
-                    "The original .als file is unchanged.\n"
-                    "The modified file is a new versioned file."
-                )
-        else:
-            st.error(f"❌ Revision failed: {result.error}")
 
-    if st.button("Start over"):
-        st.session_state.last_result = None
-        st.session_state.track_names = []
-        st.session_state.als_tmp_path = None
-        st.rerun()
+        if st.button("Start over"):
+            st.session_state.last_result = None
+            st.session_state.track_names = []
+            st.session_state.als_tmp_path = None
+            st.session_state.revisions = []
+            st.session_state.segment_revisions = []
+            st.session_state.revision_type = None
+            st.session_state.show_add_type_selector = False
+            st.session_state.conversion_notes = []
+            st.rerun()
 
 st.divider()
 st.markdown(
