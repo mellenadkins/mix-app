@@ -93,6 +93,13 @@ def mmss_to_beats(timestamp_mmss: str, bpm: float = 120.0) -> float:
     return total_seconds * (bpm / 60.0)
 
 
+def seconds_to_mmss(total_seconds: float) -> str:
+    """Convert total seconds to MM:SS string."""
+    minutes = int(total_seconds // 60)
+    seconds = int(total_seconds % 60)
+    return f"{minutes:02d}:{seconds:02d}"
+
+
 st.set_page_config(page_title="Mix Revision Agent", page_icon="🎛️", layout="centered")
 st.title("🎛️ Mix Revision Agent")
 
@@ -116,6 +123,8 @@ if "final_output_path" not in st.session_state:
     st.session_state.final_output_path = None
 if "song_length" not in st.session_state:
     st.session_state.song_length = None
+if "song_total_seconds" not in st.session_state:
+    st.session_state.song_total_seconds = None
 
 
 # ---------------------------------------------------------------------------
@@ -145,9 +154,18 @@ if uploaded_file is not None:
         st.session_state.used_float_ids = set()
         st.session_state.final_output_path = None
         st.session_state.song_length = None
+        st.session_state.song_total_seconds = None
         try:
             track_names = extract_track_names(Path(tmp_als_path))
             st.session_state.track_names = track_names
+
+            # Calculate song length for default ending timestamp
+            song_length = calculate_song_length(Path(tmp_als_path))
+            st.session_state.song_length = song_length
+            if song_length:
+                st.session_state.song_total_seconds = song_length["total_seconds"]
+            else:
+                st.session_state.song_total_seconds = None
         except Exception as exc:
             st.error(f"Failed to read .als file: {exc}")
             st.session_state.track_names = []
@@ -181,6 +199,7 @@ if st.session_state.track_names:
         st.session_state.used_float_ids = set()
         st.session_state.final_output_path = None
         st.session_state.song_length = None
+        st.session_state.song_total_seconds = None
 
         # Auto-create Revision 1 when a type is first selected
         if revision_type == "whole track" and st.session_state.track_names:
@@ -331,9 +350,14 @@ if st.session_state.track_names:
                 )
 
             with col_end_ts:
+                default_end = (
+                    seconds_to_mmss(st.session_state.song_total_seconds)
+                    if st.session_state.song_total_seconds
+                    else "03:00"
+                )
                 seg_timestamp_end = st.text_input(
                     "Ending Timestamp (MM:SS)",
-                    value=seg.get("timestamp_end", "03:00"),
+                    value=seg.get("timestamp_end", default_end),
                     key=f"seg_{idx}_timestamp_end",
                     help="Enter ending timestamp in MM:SS format (00:00 - 05:00)",
                 )
@@ -610,6 +634,11 @@ if st.session_state.track_names:
             # Calculate and store song length
             song_length = calculate_song_length(current_path)
             st.session_state.song_length = song_length
+            if song_length is None:
+                st.error(
+                    "Could not calculate song length from the .als file. "
+                    "Default Ending Timestamp will be 03:00."
+                )
 
 
 # ---------------------------------------------------------------------------
@@ -689,6 +718,7 @@ if st.session_state.last_result:
             st.session_state.used_float_ids = set()
             st.session_state.final_output_path = None
             st.session_state.song_length = None
+            st.session_state.song_total_seconds = None
             st.rerun()
 
 st.divider()
