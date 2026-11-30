@@ -168,6 +168,26 @@ if st.session_state.track_names:
         st.session_state.show_add_type_selector = False
         st.session_state.conversion_notes = []
 
+        # Auto-create Revision 1 when a type is first selected
+        if revision_type == "whole track" and st.session_state.track_names:
+            st.session_state.revisions.append(
+                {
+                    "track": st.session_state.track_names[0],
+                    "property": "volume",
+                    "direction": "increase",
+                    "value": 1.0,
+                }
+            )
+        elif revision_type == "segment of a track" and st.session_state.track_names:
+            st.session_state.segment_revisions.append(
+                {
+                    "track": st.session_state.track_names[0],
+                    "direction": "increase",
+                    "timestamp": "00:00",
+                    "value": 1.0,
+                }
+            )
+
     # ---------------------------------------------------------------------------
     # Step 3: Whole track revisions OR Segment Revision section
     # ---------------------------------------------------------------------------
