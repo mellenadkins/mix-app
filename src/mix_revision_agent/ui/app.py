@@ -297,7 +297,7 @@ if st.session_state.track_names:
             seg = st.session_state.segment_revisions[idx]
             st.markdown(f"### Segment Revision {idx + 1}")
 
-            col_trk, col_dir, col_ts, col_val = st.columns(4)
+            col_trk, col_dir, col_start_ts, col_end_ts, col_val = st.columns(5)
 
             with col_trk:
                 seg_track = st.selectbox(
@@ -317,12 +317,20 @@ if st.session_state.track_names:
                     key=f"seg_{idx}_direction",
                 )
 
-            with col_ts:
+            with col_start_ts:
                 seg_timestamp = st.text_input(
-                    "Timestamp (MM:SS)",
+                    "Starting Timestamp (MM:SS)",
                     value=seg.get("timestamp", "00:00"),
                     key=f"seg_{idx}_timestamp",
-                    help="Enter timestamp in MM:SS format (00:00 - 05:00)",
+                    help="Enter starting timestamp in MM:SS format (00:00 - 05:00)",
+                )
+
+            with col_end_ts:
+                seg_timestamp_end = st.text_input(
+                    "Ending Timestamp (MM:SS)",
+                    value=seg.get("timestamp_end", "03:00"),
+                    key=f"seg_{idx}_timestamp_end",
+                    help="Enter ending timestamp in MM:SS format (00:00 - 05:00)",
                 )
 
             with col_val:
@@ -346,6 +354,7 @@ if st.session_state.track_names:
             seg["track"] = seg_track
             seg["direction"] = seg_direction
             seg["timestamp"] = seg_timestamp
+            seg["timestamp_end"] = seg_timestamp_end
             seg["value"] = seg_value
 
             st.divider()
@@ -392,6 +401,7 @@ if st.session_state.track_names:
                                 ),
                                 "direction": "increase",
                                 "timestamp": "00:00",
+                                "timestamp_end": "03:00",
                                 "value": 1.0,
                             }
                         )
@@ -500,8 +510,20 @@ if st.session_state.track_names:
             # Step B: Process segment revisions (insert AutomationEnvelope into .als file)
             for seg in st.session_state.segment_revisions:
                 try:
-                    beats = mmss_to_beats(seg["timestamp"])
-                    int_beats = int(round(beats))
+                    starting_beats = mmss_to_beats(seg["timestamp"])
+                    ending_beats = mmss_to_beats(seg.get("timestamp_end", "00:00"))
+
+                    # Validate ending timestamp >= starting timestamp
+                    if ending_beats < starting_beats:
+                        st.error(
+                            f"Segment revision for {seg['track']}: Ending timestamp "
+                            f"({seg.get('timestamp_end', '00:00')}) must be >= "
+                            f"starting timestamp ({seg['timestamp']})."
+                        )
+                        continue
+
+                    starting_time_beats = int(round(starting_beats))
+                    int_beats = int(round(ending_beats))
 
                     delta = (
                         seg["value"] if seg["direction"] == "increase" else -seg["value"]
@@ -551,7 +573,7 @@ if st.session_state.track_names:
                         f'    <Automation>\n'
                         f'        <Events>\n'
                         f'            <FloatEvent Id="{float_ids[0]}" Time="-63072000" Value="{current_manual_value}" />\n'
-                        f'            <FloatEvent Id="{float_ids[1]}" Time="0" Value="{current_manual_value}" />\n'
+                        f'            <FloatEvent Id="{float_ids[1]}" Time="{starting_time_beats}" Value="{current_manual_value}" />\n'
                         f'            <FloatEvent Id="{float_ids[2]}" Time="{int_beats}" Value="{target_linear:.8f}" />\n'
                         f'        </Events>\n'
                         f'    </Automation>\n'
