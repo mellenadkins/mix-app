@@ -466,3 +466,108 @@ def find_volume_automation_target_id(baseline_path: Path, track_name: str) -> Op
     if at is None:
         return None
     return at.get("Id")
+
+
+# ---------------------------------------------------------------------------
+# Automation envelope insertion
+# ---------------------------------------------------------------------------
+
+def _find_envelopes_block_in_raw(xml_str: str, track_name: str) -> Tuple[int, int, str]:
+    """Locate the <Envelopes> block for a named track in raw XML.
+
+    Returns (start_idx, end_idx, block_text).
+    Raises SessionError if the track or envelopes block cannot be found.
+    """
+    name_patterns = [f'UserName Value="{track_name}"', f'EffectiveName Value="{track_name}"']
+    track_idx = -1
+    for pat in name_patterns:
+        track_idx = xml_str.find(pat)
+        if track_idx >= 0:
+            break
+
+    if track_idx < 0:
+        raise SessionError(f"Track '{track_name}' not found in raw XML")
+
+    # Search forward from the track name for <AutomationEnvelopes>
+    auto_env_idx = xml_str.find("<AutomationEnvelopes>", track_idx)
+    if auto_env_idx < 0:
+        raise SessionError(f"No <AutomationEnvelopes> found for track '{track_name}'")
+
+    # Bound the search by the track's closing tag
+    track_end = xml_str.find("</AudioTrack>", auto_env_idx)
+    if track_end < 0:
+        track_end = xml_str.find("</MidiTrack>", auto_env_idx)
+
+    # Find <Envelopes> within this AutomationEnvelopes
+    envelopes_idx = xml_str.find("<Envelopes", auto_env_idx)
+    if envelopes_idx < 0 or (track_end >= 0 and envelopes_idx > track_end):
+        raise SessionError(f"No <Envelopes> found for track '{track_name}'")
+
+    # Self-closing <Envelopes />
+    if xml_str[envelopes_idx : envelopes_idx + 13] == "<Envelopes />":
+        return envelopes_idx, envelopes_idx + 13, "<Envelopes />"
+
+    # Find closing </Envelopes>
+    end_envelopes_idx = xml_str.find("</Envelopes>", envelopes_idx)
+    if end_envelopes_idx < 0:
+        raise SessionError(f"No closing </Envelopes> found for track '{track_name}'")
+
+    end_idx = end_envelopes_idx + len("</Envelopes>")
+    return envelopes_idx, end_idx, xml_str[envelopes_idx:end_idx]
+
+
+def insert_automation_envelope(
+    baseline_path: Path,
+    track_name: str,
+    xml_excerpt: str,
+) -> Path:
+    """Insert an AutomationEnvelope XML block into a track's <Envelopes> section.
+
+    The block is inserted inside the <Envelopes> tag under the track's
+    <AutomationEnvelopes>. If <Envelopes /> is self-closing, it is expanded
+    to <Envelopes>...</Envelopes> containing the new block.
+
+    The original file is never overwritten — output is saved as a new
+    versioned _revN.als file.
+
+    Returns the output path.
+    """
+    xml_str, root = _read_raw_xml(baseline_path)
+
+    # Verify the track exists (using ElementTree for reliable matching)
+    try:
+        _, track = _find_track_by_name(root, track_name)
+    except TrackNotFoundError as exc:
+        raise SessionError(f"Track '{track_name}' not found in session") from exc
+    except AmbiguousTrackError as exc:
+        raise SessionError(
+            f"Ambiguous track name '{track_name}': multiple tracks match"
+        ) from exc
+
+    envelopes_idx, envelopes_end_idx, envelopes_block = _find_envelopes_block_in_raw(
+        xml_str, track_name
+    )
+
+    if envelopes_block == "<Envelopes />":
+        # Replace self-closing tag with opening+closing containing the new envelope
+        new_block = f"<Envelopes>\n{xml_excerpt}\n</Envelopes>"
+    else:
+        # Insert new envelope before closing </Envelopes>
+        close_tag = "</Envelopes>"
+        close_pos = envelopes_block.rfind(close_tag)
+        new_block = (
+            envelopes_block[:close_pos]
+            + f"\n{xml_excerpt}\n"
+            + envelopes_block[close_pos:]
+        )
+
+    new_xml_str = xml_str[:envelopes_idx] + new_block + xml_str[envelopes_end_idx:]
+
+    # Verify the insertion took effect
+    if "<AutomationEnvelope" not in new_xml_str:
+        raise SessionError("Failed to insert AutomationEnvelope into output XML")
+
+    output_path = _generate_output_path(baseline_path, _next_revision_number(baseline_path))
+    _write_raw_xml(new_xml_str, output_path)
+
+    return output_path

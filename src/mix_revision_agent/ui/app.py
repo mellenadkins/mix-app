@@ -31,6 +31,7 @@ from mix_revision_agent.ableton.session import (
     clamp_db,
     db_to_linear,
     find_volume_automation_target_id,
+    insert_automation_envelope,
     linear_to_db,
     load_session,
     SessionError,
@@ -109,6 +110,8 @@ if "show_add_type_selector" not in st.session_state:
     st.session_state.show_add_type_selector = False
 if "used_float_ids" not in st.session_state:
     st.session_state.used_float_ids = set()
+if "final_output_path" not in st.session_state:
+    st.session_state.final_output_path = None
 
 
 # ---------------------------------------------------------------------------
@@ -136,6 +139,7 @@ if uploaded_file is not None:
         st.session_state.revision_type = None
         st.session_state.show_add_type_selector = False
         st.session_state.used_float_ids = set()
+        st.session_state.final_output_path = None
         try:
             track_names = extract_track_names(Path(tmp_als_path))
             st.session_state.track_names = track_names
@@ -170,6 +174,7 @@ if st.session_state.track_names:
         st.session_state.segment_revisions = []
         st.session_state.show_add_type_selector = False
         st.session_state.used_float_ids = set()
+        st.session_state.final_output_path = None
 
         # Auto-create Revision 1 when a type is first selected
         if revision_type == "whole track" and st.session_state.track_names:
@@ -491,7 +496,7 @@ if st.session_state.track_names:
                     st.session_state.last_result = None
                     st.error(f"Revision processing failed: {exc}")
 
-            # Step B: Process segment revisions (generate FloatEvent XML excerpts)
+            # Step B: Process segment revisions (insert AutomationEnvelope into .als file)
             for seg in st.session_state.segment_revisions:
                 try:
                     beats = mmss_to_beats(seg["timestamp"])
@@ -519,7 +524,7 @@ if st.session_state.track_names:
 
                     # Look up PointeeId for this track
                     pointee_id = find_volume_automation_target_id(
-                        Path(als_path), seg["track"]
+                        current_path, seg["track"]
                     )
                     if pointee_id is None:
                         pointee_id_display = "N/A"
@@ -542,10 +547,15 @@ if st.session_state.track_names:
                         f'</AutomationEnvelope>'
                     )
 
+                    # Insert the envelope into the .als file
+                    current_path = insert_automation_envelope(
+                        current_path, seg["track"], xml_excerpt
+                    )
+
                     results.append(
                         RevisionResult(
                             success=True,
-                            output_path=None,
+                            output_path=current_path,
                             track_name=seg["track"],
                             old_db=None,
                             new_db=None,
@@ -553,10 +563,11 @@ if st.session_state.track_names:
                             pointee_id=pointee_id,
                         )
                     )
-                except ValueError as exc:
-                    st.error(f"Invalid timestamp for segment revision: {exc}")
+                except (SessionError, ValueError) as exc:
+                    st.error(f"Segment revision failed for {seg['track']}: {exc}")
 
             st.session_state.last_result = results
+            st.session_state.final_output_path = current_path
 
 
 # ---------------------------------------------------------------------------
@@ -599,12 +610,9 @@ if st.session_state.last_result:
                 else:
                     st.error(f"❌ {r.track_name}: {r.error}")
 
-        # Download button for whole-track results
-        whole_track_results = [
-            r for r in results if r.output_path and r.output_path.exists()
-        ]
-        if whole_track_results:
-            output_path = whole_track_results[0].output_path
+        # Download button for the final output file
+        if st.session_state.final_output_path and st.session_state.final_output_path.exists():
+            output_path = st.session_state.final_output_path
             with open(output_path, "rb") as f:
                 file_bytes = f.read()
             output_name = output_path.name
@@ -628,6 +636,8 @@ if st.session_state.last_result:
             st.session_state.segment_revisions = []
             st.session_state.revision_type = None
             st.session_state.show_add_type_selector = False
+            st.session_state.used_float_ids = set()
+            st.session_state.final_output_path = None
             st.rerun()
 
 st.divider()
