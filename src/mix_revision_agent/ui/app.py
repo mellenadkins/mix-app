@@ -510,11 +510,15 @@ if st.session_state.track_names:
                             st.session_state.used_float_ids.add(new_id)
                             break
 
-                    # Build XML excerpt with three FloatEvents
+                    # Build XML excerpt with Automation > Events > FloatEvents
                     xml_excerpt = (
-                        f'<FloatEvent Id="46" Time="-63072000" Value="1" />\n'
-                        f'<FloatEvent Id="112" Time="0" Value="1" />\n'
-                        f'<FloatEvent Id="{new_id}" Time="{int_beats}" Value="{target_linear:.8f}" />'
+                        f'<Automation>\n'
+                        f'    <Events>\n'
+                        f'        <FloatEvent Id="46" Time="-63072000" Value="1" />\n'
+                        f'        <FloatEvent Id="112" Time="0" Value="1" />\n'
+                        f'        <FloatEvent Id="{new_id}" Time="{int_beats}" Value="{target_linear:.8f}" />\n'
+                        f'    </Events>\n'
+                        f'</Automation>'
                     )
 
                     results.append(
