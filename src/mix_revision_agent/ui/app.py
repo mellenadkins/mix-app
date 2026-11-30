@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
 from mix_revision_agent.ableton.session import (
     apply_volume_edits,
+    calculate_song_length,
     clamp_db,
     db_to_linear,
     find_volume_automation_target_id,
@@ -113,6 +114,8 @@ if "used_float_ids" not in st.session_state:
     st.session_state.used_float_ids = set()
 if "final_output_path" not in st.session_state:
     st.session_state.final_output_path = None
+if "song_length" not in st.session_state:
+    st.session_state.song_length = None
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +144,7 @@ if uploaded_file is not None:
         st.session_state.show_add_type_selector = False
         st.session_state.used_float_ids = set()
         st.session_state.final_output_path = None
+        st.session_state.song_length = None
         try:
             track_names = extract_track_names(Path(tmp_als_path))
             st.session_state.track_names = track_names
@@ -176,6 +180,7 @@ if st.session_state.track_names:
         st.session_state.show_add_type_selector = False
         st.session_state.used_float_ids = set()
         st.session_state.final_output_path = None
+        st.session_state.song_length = None
 
         # Auto-create Revision 1 when a type is first selected
         if revision_type == "whole track" and st.session_state.track_names:
@@ -602,6 +607,10 @@ if st.session_state.track_names:
             st.session_state.last_result = results
             st.session_state.final_output_path = current_path
 
+            # Calculate and store song length
+            song_length = calculate_song_length(current_path)
+            st.session_state.song_length = song_length
+
 
 # ---------------------------------------------------------------------------
 # Display results
@@ -643,6 +652,14 @@ if st.session_state.last_result:
                 else:
                     st.error(f"❌ {r.track_name}: {r.error}")
 
+        # Display song length
+        song_length = st.session_state.song_length
+        if song_length:
+            st.divider()
+            st.write(f"**Total Beats:** {song_length['max_beats']}")
+            st.write(f"**BPM:** {song_length['bpm']}")
+            st.write(f"**Duration:** {song_length['duration_str']}")
+
         # Download button for the final output file
         if st.session_state.final_output_path and st.session_state.final_output_path.exists():
             output_path = st.session_state.final_output_path
@@ -671,6 +688,7 @@ if st.session_state.last_result:
             st.session_state.show_add_type_selector = False
             st.session_state.used_float_ids = set()
             st.session_state.final_output_path = None
+            st.session_state.song_length = None
             st.rerun()
 
 st.divider()

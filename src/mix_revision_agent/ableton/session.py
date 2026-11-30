@@ -487,6 +487,59 @@ def get_manual_volume_value(baseline_path: Path, track_name: str) -> Optional[st
 
 
 # ---------------------------------------------------------------------------
+# Song length calculation
+# ---------------------------------------------------------------------------
+
+def calculate_song_length(baseline_path: Path) -> Optional[dict]:
+    """Calculate total song length from the .als XML.
+
+    Returns a dict with keys:
+      - max_beats: Maximum CurrentEnd across all Arrangement clips (in beats)
+      - bpm: Static BPM from Master/Main track
+      - total_seconds: Duration in seconds
+      - duration_str: Formatted duration as M:SS.ss
+
+    Returns None if no arrangement clips or tempo found.
+    """
+    import gzip
+
+    root = load_session(baseline_path)
+
+    # 1. Get max CurrentEnd across all Arrangement clips (in beats)
+    arranger_clips = root.findall(".//ArrangerAutomation/Events/*")
+    max_beats = max(
+        (
+            float(clip.find("CurrentEnd").attrib["Value"])
+            for clip in arranger_clips
+            if clip.find("CurrentEnd") is not None
+            and clip.find("CurrentEnd").attrib.get("Value")
+        ),
+        default=0.0,
+    )
+
+    if max_beats == 0.0:
+        return None
+
+    # 2. Get static BPM from Master/Main track
+    tempo_el = (
+        root.find(".//MasterTrack//Tempo/Manual")
+        or root.find(".//MainTrack//Tempo/Manual")
+    )
+    bpm = float(tempo_el.attrib["Value"]) if tempo_el is not None else 120.0
+
+    # 3. Convert to minutes and seconds
+    total_seconds = (max_beats / bpm) * 60
+    mins, secs = divmod(total_seconds, 60)
+
+    return {
+        "max_beats": max_beats,
+        "bpm": bpm,
+        "total_seconds": total_seconds,
+        "duration_str": f"{int(mins)}:{secs:05.2f}",
+    }
+
+
+# ---------------------------------------------------------------------------
 # Automation envelope insertion
 # ---------------------------------------------------------------------------
 
