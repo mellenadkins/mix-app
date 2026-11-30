@@ -31,6 +31,7 @@ from mix_revision_agent.ableton.session import (
     clamp_db,
     db_to_linear,
     find_volume_automation_target_id,
+    get_manual_volume_value,
     insert_automation_envelope,
     linear_to_db,
     load_session,
@@ -508,12 +509,22 @@ if st.session_state.track_names:
                     target_db = clamp_db(delta)
                     target_linear = db_to_linear(target_db)
 
-                    # Generate a unique Id for the FloatEvent
-                    while True:
-                        new_id = random.randint(1, 10_000_000)
-                        if new_id not in st.session_state.used_float_ids:
-                            st.session_state.used_float_ids.add(new_id)
-                            break
+                    # Look up current manual volume value for the track
+                    current_manual_value = get_manual_volume_value(
+                        current_path, seg["track"]
+                    )
+                    if current_manual_value is None:
+                        current_manual_value = "1"
+
+                    # Generate unique Ids for all three FloatEvents
+                    float_ids = []
+                    for _ in range(3):
+                        while True:
+                            fid = random.randint(1, 10_000_000)
+                            if fid not in st.session_state.used_float_ids:
+                                st.session_state.used_float_ids.add(fid)
+                                float_ids.append(fid)
+                                break
 
                     # Generate a unique Id for the AutomationEnvelope
                     while True:
@@ -539,9 +550,9 @@ if st.session_state.track_names:
                         f'    </EnvelopeTarget>\n'
                         f'    <Automation>\n'
                         f'        <Events>\n'
-                        f'            <FloatEvent Id="46" Time="-63072000" Value="1" />\n'
-                        f'            <FloatEvent Id="112" Time="0" Value="1" />\n'
-                        f'            <FloatEvent Id="{new_id}" Time="{int_beats}" Value="{target_linear:.8f}" />\n'
+                        f'            <FloatEvent Id="{float_ids[0]}" Time="-63072000" Value="{current_manual_value}" />\n'
+                        f'            <FloatEvent Id="{float_ids[1]}" Time="0" Value="{current_manual_value}" />\n'
+                        f'            <FloatEvent Id="{float_ids[2]}" Time="{int_beats}" Value="{target_linear:.8f}" />\n'
                         f'        </Events>\n'
                         f'    </Automation>\n'
                         f'</AutomationEnvelope>'

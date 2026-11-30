@@ -468,6 +468,24 @@ def find_volume_automation_target_id(baseline_path: Path, track_name: str) -> Op
     return at.get("Id")
 
 
+def get_manual_volume_value(baseline_path: Path, track_name: str) -> Optional[str]:
+    """Get the current <Manual Value> for a named track's volume.
+
+    Returns the Value string (e.g. "1" or "0.5012149811"), or None if
+    the track or Manual element is not found.
+    """
+    root = load_session(baseline_path)
+    try:
+        _, track = _find_track_by_name(root, track_name)
+    except (TrackNotFoundError, AmbiguousTrackError):
+        return None
+
+    manual_el = _get_manual_volume(track)
+    if manual_el is None:
+        return None
+    return manual_el.get("Value")
+
+
 # ---------------------------------------------------------------------------
 # Automation envelope insertion
 # ---------------------------------------------------------------------------
