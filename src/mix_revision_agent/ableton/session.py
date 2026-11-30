@@ -441,3 +441,28 @@ def validate_session_readable(path: Path) -> None:
     Raises SessionError if the file is not readable or not valid.
     """
     _read_raw_xml(path)
+
+
+def find_volume_automation_target_id(baseline_path: Path, track_name: str) -> Optional[str]:
+    """Find the Volume AutomationTarget Id for a named track.
+
+    The Id is located at:
+    Ableton > LiveSet > Tracks > AudioTrack (or MidiTrack) >
+    DeviceChain > Mixer > Volume > AutomationTarget Id={id}
+
+    Returns the Id string, or None if the track or AutomationTarget
+    is not found.
+    """
+    root = load_session(baseline_path)
+    try:
+        _, track = _find_track_by_name(root, track_name)
+    except (TrackNotFoundError, AmbiguousTrackError):
+        return None
+
+    volume = track.find(".//DeviceChain/Mixer/Volume")
+    if volume is None:
+        return None
+    at = volume.find("AutomationTarget")
+    if at is None:
+        return None
+    return at.get("Id")

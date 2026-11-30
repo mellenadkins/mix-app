@@ -30,6 +30,7 @@ from mix_revision_agent.ableton.session import (
     apply_volume_edits,
     clamp_db,
     db_to_linear,
+    find_volume_automation_target_id,
     linear_to_db,
     load_session,
     SessionError,
@@ -49,6 +50,7 @@ class RevisionResult:
     new_db: Optional[float] = None
     error: Optional[str] = None
     xml_excerpt: Optional[str] = None  # For segment revision FloatEvent XML
+    pointee_id: Optional[str] = None  # For segment revision PointeeId lookup
 
 
 def extract_track_names(als_path: Path) -> list[str]:
@@ -523,6 +525,9 @@ if st.session_state.track_names:
                             old_db=None,
                             new_db=None,
                             xml_excerpt=xml_excerpt,
+                            pointee_id=find_volume_automation_target_id(
+                                Path(als_path), seg["track"]
+                            ),
                         )
                     )
                 except ValueError as exc:
@@ -546,6 +551,10 @@ if st.session_state.last_result:
             for r in results:
                 if r.xml_excerpt:
                     st.code(r.xml_excerpt, language="xml")
+                    if r.pointee_id:
+                        st.write(f"PointeeId={r.pointee_id}")
+                    else:
+                        st.write(f"PointeeId not found for {r.track_name}.")
                 else:
                     st.write(
                         f"• {r.track_name}: {r.old_db:.2f} dB → {r.new_db:.2f} dB"
@@ -556,6 +565,10 @@ if st.session_state.last_result:
                 if r.success:
                     if r.xml_excerpt:
                         st.code(r.xml_excerpt, language="xml")
+                        if r.pointee_id:
+                            st.write(f"PointeeId={r.pointee_id}")
+                        else:
+                            st.write(f"PointeeId not found for {r.track_name}.")
                     else:
                         st.success(
                             f"✅ {r.track_name}: {r.old_db:.2f} dB → {r.new_db:.2f} dB."
