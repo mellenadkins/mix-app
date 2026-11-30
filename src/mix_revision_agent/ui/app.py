@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
+import random
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -47,7 +48,7 @@ class RevisionResult:
     old_db: Optional[float] = None
     new_db: Optional[float] = None
     error: Optional[str] = None
-    conversion_note: Optional[str] = None  # For segment revision timestamp conversions
+    xml_excerpt: Optional[str] = None  # For segment revision FloatEvent XML
 
 
 def extract_track_names(als_path: Path) -> list[str]:
@@ -104,8 +105,8 @@ if "segment_revisions" not in st.session_state:
     st.session_state.segment_revisions = []  # segment revisions
 if "show_add_type_selector" not in st.session_state:
     st.session_state.show_add_type_selector = False
-if "conversion_notes" not in st.session_state:
-    st.session_state.conversion_notes = []
+if "used_float_ids" not in st.session_state:
+    st.session_state.used_float_ids = set()
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +133,7 @@ if uploaded_file is not None:
         st.session_state.segment_revisions = []
         st.session_state.revision_type = None
         st.session_state.show_add_type_selector = False
-        st.session_state.conversion_notes = []
+        st.session_state.used_float_ids = set()
         try:
             track_names = extract_track_names(Path(tmp_als_path))
             st.session_state.track_names = track_names
@@ -166,7 +167,7 @@ if st.session_state.track_names:
         st.session_state.revisions = []
         st.session_state.segment_revisions = []
         st.session_state.show_add_type_selector = False
-        st.session_state.conversion_notes = []
+        st.session_state.used_float_ids = set()
 
         # Auto-create Revision 1 when a type is first selected
         if revision_type == "whole track" and st.session_state.track_names:
@@ -456,7 +457,6 @@ if st.session_state.track_names:
             st.error("No revisions defined. Add at least one revision.")
         else:
             results = []
-            conversion_notes = []
             current_path = Path(als_path)
 
             # Step A: Apply whole-track volume edits (if any)
@@ -489,21 +489,32 @@ if st.session_state.track_names:
                     st.session_state.last_result = None
                     st.error(f"Revision processing failed: {exc}")
 
-            # Step B: Process segment revisions (convert timestamp + dB, print in results)
+            # Step B: Process segment revisions (generate FloatEvent XML excerpts)
             for seg in st.session_state.segment_revisions:
                 try:
                     beats = mmss_to_beats(seg["timestamp"])
-                    direction_word = seg["direction"].capitalize()
+                    int_beats = int(round(beats))
+
                     delta = (
                         seg["value"] if seg["direction"] == "increase" else -seg["value"]
                     )
                     target_db = clamp_db(delta)
                     target_linear = db_to_linear(target_db)
-                    conversion_note = (
-                        f"{seg['track']}: {seg['timestamp']} → Time={beats:g} beats, "
-                        f"{seg['value']} dB → linear {target_linear:.10f}"
+
+                    # Generate a unique Id not previously used across all Apply clicks
+                    while True:
+                        new_id = random.randint(1, 10_000_000)
+                        if new_id not in st.session_state.used_float_ids:
+                            st.session_state.used_float_ids.add(new_id)
+                            break
+
+                    # Build XML excerpt with three FloatEvents
+                    xml_excerpt = (
+                        f'<FloatEvent Id="46" Time="-63072000" Value="1" />\n'
+                        f'<FloatEvent Id="112" Time="0" Value="1" />\n'
+                        f'<FloatEvent Id="{new_id}" Time="{int_beats}" Value="{target_linear:.8f}" />'
                     )
-                    conversion_notes.append(conversion_note)
+
                     results.append(
                         RevisionResult(
                             success=True,
@@ -511,14 +522,13 @@ if st.session_state.track_names:
                             track_name=seg["track"],
                             old_db=None,
                             new_db=None,
-                            conversion_note=conversion_note,
+                            xml_excerpt=xml_excerpt,
                         )
                     )
                 except ValueError as exc:
                     st.error(f"Invalid timestamp for segment revision: {exc}")
 
             st.session_state.last_result = results
-            st.session_state.conversion_notes = conversion_notes
 
 
 # ---------------------------------------------------------------------------
@@ -534,8 +544,8 @@ if st.session_state.last_result:
         if all_success:
             st.success(f"✅ Applied {len(results)} revision(s).")
             for r in results:
-                if r.conversion_note:
-                    st.info(f"• {r.conversion_note}")
+                if r.xml_excerpt:
+                    st.code(r.xml_excerpt, language="xml")
                 else:
                     st.write(
                         f"• {r.track_name}: {r.old_db:.2f} dB → {r.new_db:.2f} dB"
@@ -544,8 +554,8 @@ if st.session_state.last_result:
             st.error("Some revisions failed:")
             for r in results:
                 if r.success:
-                    if r.conversion_note:
-                        st.info(f"• {r.conversion_note}")
+                    if r.xml_excerpt:
+                        st.code(r.xml_excerpt, language="xml")
                     else:
                         st.success(
                             f"✅ {r.track_name}: {r.old_db:.2f} dB → {r.new_db:.2f} dB."
@@ -582,7 +592,6 @@ if st.session_state.last_result:
             st.session_state.segment_revisions = []
             st.session_state.revision_type = None
             st.session_state.show_add_type_selector = False
-            st.session_state.conversion_notes = []
             st.rerun()
 
 st.divider()
