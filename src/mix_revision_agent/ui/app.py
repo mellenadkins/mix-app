@@ -198,8 +198,6 @@ if st.session_state.track_names:
         st.session_state.show_add_type_selector = False
         st.session_state.used_float_ids = set()
         st.session_state.final_output_path = None
-        st.session_state.song_length = None
-        st.session_state.song_total_seconds = None
 
         # Auto-create Revision 1 when a type is first selected
         if revision_type == "whole track" and st.session_state.track_names:
@@ -430,7 +428,7 @@ if st.session_state.track_names:
                                 ),
                                 "direction": "increase",
                                 "timestamp": "00:00",
-                                "timestamp_end": "03:00",
+                                "timestamp_end": "03:30",
                                 "value": 1.0,
                             }
                         )
